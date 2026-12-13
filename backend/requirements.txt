@@ -1,0 +1,9 @@
+ultralytics==8.4.236
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+supabase
+torch
+torchvision
+Pillow
