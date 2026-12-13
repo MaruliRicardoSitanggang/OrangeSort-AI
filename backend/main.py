@@ -1,11 +1,11 @@
-
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from ultralytics import YOLO
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pathlib import Path
-from threading import Lock
+from threading import Lock, BoundedSemaphore
+from collections import deque
 from io import BytesIO
 from dotenv import load_dotenv
 from supabase import create_client
@@ -31,6 +31,10 @@ SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "orange-images")
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_PIXELS = 20_000_000
+
+# Pembatasan deteksi per pengguna (rolling window).
+RATE_LIMIT = 10
+RATE_WINDOW = 60
 
 CATEGORIES = ["Mentah", "Matang", "Busuk"]
 
@@ -61,6 +65,11 @@ if set(model.names.values()) != set(CATEGORIES):
 
 model_lock = Lock()
 
+# Satu proses deteksi aktif untuk setiap proses backend.
+rate_lock = Lock()
+request_history = {}
+detect_slots = BoundedSemaphore(1)
+
 # =====================================
 # FASTAPI
 # =====================================
@@ -68,19 +77,19 @@ model_lock = Lock()
 app = FastAPI(
     title="OrangeSort AI API",
     description="API deteksi dan penyortiran buah jeruk",
-    version="2.0.0"
+    version="2.1.0"
 )
 
 app.add_middleware(
     CORSMiddleware,
-allow_origins=[
-    origin.strip()
-    for origin in os.getenv(
-        "ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173"
-    ).split(",")
-    if origin.strip()
-],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv(
+            "ALLOWED_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",")
+        if origin.strip()
+    ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"]
@@ -113,7 +122,6 @@ def get_current_user(
         )
 
     except Exception as exc:
-
         if getattr(exc, "status", None) in (400, 401, 403):
             raise HTTPException(
                 status_code=401,
@@ -132,6 +140,54 @@ def get_current_user(
         )
 
     return str(response.user.id)
+
+# =====================================
+# PEMBATASAN PERMINTAAN DETEKSI
+# =====================================
+
+def limit_detection(user_id: str = Depends(get_current_user)):
+    with rate_lock:
+        now = time.monotonic()
+
+        # Hapus catatan permintaan yang sudah melewati batas waktu.
+        for uid in list(request_history):
+            history = request_history[uid]
+
+            while history and now - history[0] >= RATE_WINDOW:
+                history.popleft()
+
+            if not history:
+                del request_history[uid]
+
+        history = request_history.get(user_id)
+
+        if history is not None and len(history) >= RATE_LIMIT:
+            retry_after = max(1, int(RATE_WINDOW - (now - history[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="Terlalu banyak deteksi. Silakan coba lagi nanti.",
+                headers={"Retry-After": str(retry_after)}
+            )
+
+        # Tolak permintaan jika server masih memproses deteksi lain.
+        if not detect_slots.acquire(blocking=False):
+            raise HTTPException(
+                status_code=429,
+                detail="Server sedang memproses deteksi lain. Coba lagi.",
+                headers={"Retry-After": "2"}
+            )
+
+        try:
+            request_history.setdefault(user_id, deque()).append(now)
+        except BaseException:
+            detect_slots.release()
+            raise
+
+    try:
+        yield user_id
+    finally:
+        # Slot selalu dikembalikan, termasuk jika proses deteksi gagal.
+        detect_slots.release()
 
 # =====================================
 # ENDPOINT UTAMA
@@ -171,7 +227,7 @@ def auth_me(user_id: str = Depends(get_current_user)):
 @app.post("/detect")
 def detect(
     file: UploadFile = File(...),
-    user_id: str = Depends(get_current_user)
+    user_id: str = Depends(limit_detection)
 ):
     start_time = time.perf_counter()
 
@@ -259,11 +315,8 @@ def detect(
 
     # Ambil hasil deteksi
     if result.boxes is not None:
-
         for box in result.boxes:
-
             class_id = int(box.cls.item())
-
             category = result.names[class_id]
 
             confidence = round(
@@ -291,9 +344,7 @@ def detect(
     # Simpan hanya jika jeruk terdeteksi
     if detections:
 
-        image_path = (
-            f"{user_id}/{batch_id}.{extension}"
-        )
+        image_path = f"{user_id}/{batch_id}.{extension}"
 
         # Upload satu foto ke Supabase Storage
         try:
@@ -323,7 +374,6 @@ def detect(
         records = []
 
         for detection in detections:
-
             records.append({
                 "id": detection["id"],
                 "user_id": user_id,
