@@ -1,5 +1,8 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
+import asyncio
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from ultralytics import YOLO
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -31,6 +34,8 @@ SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "orange-images")
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_PIXELS = 20_000_000
+MAX_REQUEST_SIZE = 11 * 1024 * 1024
+UPLOAD_TIMEOUT = 30
 
 # Pembatasan deteksi per pengguna (rolling window).
 RATE_LIMIT = 10
@@ -69,6 +74,83 @@ model_lock = Lock()
 rate_lock = Lock()
 request_history = {}
 detect_slots = BoundedSemaphore(1)
+upload_slots = BoundedSemaphore(2)
+
+# Batasi seluruh body multipart sebelum FastAPI mem-parsing file.
+class UploadLimitMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] != "http" or scope["method"] != "POST"
+                or scope["path"].rstrip("/") != "/detect"):
+            await self.app(scope, receive, send)
+            return
+
+        async def reject(status, detail):
+            response = JSONResponse({"detail": detail}, status_code=status)
+            await response(scope, receive, send)
+
+        headers = dict(scope.get("headers", []))
+        length = headers.get(b"content-length")
+        if length is not None:
+            try:
+                size = int(length)
+                if size < 0:
+                    raise ValueError()
+            except ValueError:
+                await reject(400, "Content-Length tidak valid")
+                return
+            if size > MAX_REQUEST_SIZE:
+                await reject(413, "Ukuran permintaan terlalu besar")
+                return
+
+        if not upload_slots.acquire(blocking=False):
+            await reject(429, "Server sibuk. Coba lagi.")
+            return
+
+        try:
+            body = bytearray()
+
+            async def collect():
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return False
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > MAX_REQUEST_SIZE:
+                        raise HTTPException(413, "Ukuran permintaan terlalu besar")
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        return True
+
+            try:
+                complete = await asyncio.wait_for(collect(), timeout=UPLOAD_TIMEOUT)
+            except asyncio.TimeoutError:
+                await reject(408, "Waktu upload habis")
+                return
+            except HTTPException as exc:
+                await reject(exc.status_code, exc.detail)
+                return
+
+            if not complete:
+                return
+
+            delivered = False
+
+            async def replay():
+                nonlocal delivered
+                if not delivered:
+                    delivered = True
+                    data = bytes(body)
+                    body.clear()
+                    return {"type": "http.request", "body": data, "more_body": False}
+                return await receive()
+
+            await self.app(scope, replay, send)
+        finally:
+            upload_slots.release()
+
 
 # =====================================
 # FASTAPI
@@ -77,8 +159,10 @@ detect_slots = BoundedSemaphore(1)
 app = FastAPI(
     title="OrangeSort AI API",
     description="API deteksi dan penyortiran buah jeruk",
-    version="2.1.0"
+    version="2.2.0"
 )
+
+app.add_middleware(UploadLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -396,6 +480,23 @@ def detect(
                 batch_id,
                 type(exc).__name__
             )
+
+            # Hapus foto hanya jika database secara eksplisit menolak transaksi.
+            # Jika timeout/koneksi putus, status commit tidak pasti: jangan
+            # hapus foto yang mungkin sudah dirujuk oleh record yang tersimpan.
+            code = str(getattr(exc, "code", ""))
+            definite_rejection = isinstance(exc, APIError) and (
+                code.startswith(("22", "23")) or code == "42501"
+            )
+            if definite_rejection:
+                try:
+                    supabase_admin.storage.from_(SUPABASE_BUCKET).remove([image_path])
+                except Exception as cleanup_exc:
+                    logging.warning("Cleanup storage gagal. Batch: %s, error: %s",
+                                    batch_id, type(cleanup_exc).__name__)
+            else:
+                logging.warning("Status insert tidak pasti; periksa batch %s sebelum cleanup",
+                                batch_id)
 
             raise HTTPException(
                 status_code=502,
