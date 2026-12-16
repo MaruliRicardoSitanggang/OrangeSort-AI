@@ -5,16 +5,25 @@ export function summarizeDetections(records) {
   const qualityData = [
     {
       name: "Matang",
+      key: "matang",
       value: 0,
       color: "#f97316",
     },
     {
+      name: "Setengah Matang",
+      key: "setengah",
+      value: 0,
+      color: "#ca8a04",
+    },
+    {
       name: "Mentah",
+      key: "mentah",
       value: 0,
       color: "#16a34a",
     },
     {
       name: "Busuk",
+      key: "busuk",
       value: 0,
       color: "#dc2626",
     },
@@ -42,6 +51,7 @@ export function summarizeDetections(records) {
         date: date.toISOString().slice(0, 10),
 
         matang: 0,
+        setengah: 0,
         mentah: 0,
         busuk: 0,
       };
@@ -62,7 +72,7 @@ export function summarizeDetections(records) {
     );
 
     if (day && quality) {
-      day[item.kategori.toLowerCase()]++;
+      day[quality.key]++;
     }
   });
 

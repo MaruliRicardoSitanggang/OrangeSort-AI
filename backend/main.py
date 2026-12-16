@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from supabase import create_client
 from uuid import uuid4
 import logging
+import numpy as np
 import os
 import time
 
@@ -41,7 +42,12 @@ UPLOAD_TIMEOUT = 30
 RATE_LIMIT = 10
 RATE_WINDOW = 60
 
-CATEGORIES = ["Mentah", "Matang", "Busuk"]
+MODEL_CLASSES = ["Mentah", "Matang", "Busuk"]
+CATEGORIES = ["Mentah", "Setengah Matang", "Matang", "Busuk"]
+
+# Batas rata-rata hue kulit (derajat): oranye < 45, hijau > 75.
+HUE_MATANG = 45
+HUE_MENTAH = 75
 
 if not all([
     SUPABASE_URL,
@@ -65,10 +71,40 @@ supabase_admin = create_client(
 
 model = YOLO(str(MODEL_PATH))
 
-if set(model.names.values()) != set(CATEGORIES):
+if set(model.names.values()) != set(MODEL_CLASSES):
     raise RuntimeError("Kategori model tidak sesuai")
 
 model_lock = Lock()
+
+# =====================================
+# ATURAN WARNA
+# =====================================
+
+def cek_kematangan(image, box, kategori):
+    if kategori == "Busuk":
+        return kategori
+
+    x1, y1, x2, y2 = box
+    dx, dy = (x2 - x1) * 0.2, (y2 - y1) * 0.2
+    kulit = image.crop((
+        int(x1 + dx), int(y1 + dy), int(x2 - dx) + 1, int(y2 - dy) + 1
+    ))
+
+    hue, sat, val = np.moveaxis(np.asarray(kulit.convert("HSV")), -1, 0)
+    hue = hue * 360.0 / 255
+    warna = (sat > 60) & (val > 50) & (hue < 180)
+
+    # Terlalu gelap atau pucat: pakai hasil model.
+    if warna.mean() < 0.2:
+        return kategori
+
+    rata = hue[warna].mean()
+
+    if rata < HUE_MATANG:
+        return "Matang"
+    if rata > HUE_MENTAH:
+        return "Mentah"
+    return "Setengah Matang"
 
 # Satu proses deteksi aktif untuk setiap proses backend.
 rate_lock = Lock()
@@ -389,11 +425,7 @@ def detect(
 
     detections = []
 
-    counts = {
-        "Mentah": 0,
-        "Matang": 0,
-        "Busuk": 0
-    }
+    counts = dict.fromkeys(CATEGORIES, 0)
 
     batch_id = str(uuid4())
 
@@ -401,7 +433,11 @@ def detect(
     if result.boxes is not None:
         for box in result.boxes:
             class_id = int(box.cls.item())
-            category = result.names[class_id]
+            category = cek_kematangan(
+                image,
+                box.xyxy[0].tolist(),
+                result.names[class_id]
+            )
 
             confidence = round(
                 float(box.conf.item()) * 100, 2

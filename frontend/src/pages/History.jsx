@@ -148,6 +148,7 @@ const handleDelete = async (id) => {
           >
             <option value="Semua">Semua Kategori</option>
             <option value="Matang">Matang</option>
+            <option value="Setengah Matang">Setengah Matang</option>
             <option value="Mentah">Mentah</option>
             <option value="Busuk">Busuk</option>
           </select>
