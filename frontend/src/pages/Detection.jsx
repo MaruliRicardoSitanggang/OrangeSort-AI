@@ -6,6 +6,7 @@ import {
   ScanLine,
   Citrus,
   Leaf,
+  Contrast,
   CheckCircle,
   CircleAlert,
   Trash2,
@@ -17,6 +18,7 @@ import { detectOrange } from "../services/aiService";
 
 const categoryColors = {
   Mentah: "#16a34a",
+  "Setengah Matang": "#ca8a04",
   Matang: "#f97316",
   Busuk: "#dc2626",
 };
@@ -33,6 +35,12 @@ const resultItems = [
     key: "Matang",
     icon: CheckCircle,
     color: "#f97316",
+  },
+  {
+    title: "Jeruk Setengah Matang",
+    key: "Setengah Matang",
+    icon: Contrast,
+    color: "#ca8a04",
   },
   {
     title: "Jeruk Mentah",

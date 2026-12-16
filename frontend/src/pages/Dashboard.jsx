@@ -2,6 +2,7 @@ import {
   Citrus,
   CheckCircle,
   Leaf,
+  Contrast,
   CircleAlert,
   ScanLine,
   ArrowRight,
@@ -46,14 +47,20 @@ export default function Dashboard({ records }) {
       color: "#f97316",
     },
     {
-      title: "Jeruk Mentah",
+      title: "Jeruk Setengah Matang",
       value: qualityData[1].value,
+      icon: Contrast,
+      color: "#ca8a04",
+    },
+    {
+      title: "Jeruk Mentah",
+      value: qualityData[2].value,
       icon: Leaf,
       color: "#16a34a",
     },
     {
       title: "Jeruk Busuk",
-      value: qualityData[2].value,
+      value: qualityData[3].value,
       icon: CircleAlert,
       color: "#dc2626",
     },
@@ -99,6 +106,7 @@ export default function Dashboard({ records }) {
               <Tooltip />
               <Legend />
               <Bar dataKey="matang" name="Matang" fill="#f97316" radius={[5, 5, 0, 0]} />
+              <Bar dataKey="setengah" name="Setengah Matang" fill="#ca8a04" radius={[5, 5, 0, 0]} />
               <Bar dataKey="mentah" name="Mentah" fill="#16a34a" radius={[5, 5, 0, 0]} />
               <Bar dataKey="busuk" name="Busuk" fill="#dc2626" radius={[5, 5, 0, 0]} />
             </BarChart>

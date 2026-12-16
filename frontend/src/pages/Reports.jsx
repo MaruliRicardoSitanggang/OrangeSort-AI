@@ -118,6 +118,14 @@ export default function Reports({ records }) {
 
               <Line
                 type="monotone"
+                dataKey="setengah"
+                name="Setengah Matang"
+                stroke="#ca8a04"
+                strokeWidth={3}
+              />
+
+              <Line
+                type="monotone"
                 dataKey="mentah"
                 name="Mentah"
                 stroke="#16a34a"
