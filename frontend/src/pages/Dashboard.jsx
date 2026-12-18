@@ -1,3 +1,4 @@
+import { ColorReading, HueReading } from "../components/FruitMetrics";
 import {
   Citrus,
   CheckCircle,
@@ -138,7 +139,7 @@ export default function Dashboard({ records }) {
         <div className="card-heading">
           <div>
             <h3>Riwayat Deteksi Terbaru</h3>
-            <p className="card-description">Contoh aktivitas penyortiran terakhir</p>
+            <p className="card-description">Hingga lima jeruk terakhir yang tercatat di Supabase.</p>
           </div>
           <Link to="/history" className="text-link">
             Lihat Semua <ArrowRight size={16} />
@@ -150,8 +151,11 @@ export default function Dashboard({ records }) {
             <thead>
               <tr>
                 <th>ID Deteksi</th>
-                <th>Kategori</th>
-                <th>Confidence</th>
+                <th>Kategori akhir</th>
+                <th>RGB</th>
+                <th>Hue</th>
+                <th>Prediksi YOLO</th>
+                <th>Confidence YOLO</th>
                 <th>Waktu</th>
               </tr>
             </thead>
@@ -164,6 +168,9 @@ export default function Dashboard({ records }) {
                       {item.kategori}
                     </span>
                   </td>
+                  <td><ColorReading item={item} /></td>
+                  <td><HueReading item={item} /></td>
+                  <td>{item.yolo_category ?? "—"}</td>
                   <td>{item.confidence}%</td>
                   <td>{item.waktu}</td>
                 </tr>

@@ -1,7 +1,7 @@
 
 import { supabase } from "../lib/supabaseClient";
 
-const API_BASE_URL = (
+export const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ||
   "http://127.0.0.1:8000"
 ).replace(/\/+$/, "");
@@ -44,6 +44,22 @@ export async function checkBackendAuth() {
     }
   );
 
+  return parseResponse(response);
+}
+
+// Satu pengujian memakai satu foto jeruk dengan label yang ditetapkan sebelumnya.
+export async function evaluateOrange(file, actual, code) {
+  const token = await getAccessToken();
+  const body = new FormData();
+  body.append("file", file);
+  body.append("actual", actual);
+  body.append("sample_code", code);
+  const response = await fetch(`${API_BASE_URL}/evaluate`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}` }, body,
+  });
+  if (response.status === 404) {
+    throw new Error("Endpoint pengujian belum tersedia. Periksa alamat API dan backend versi 2.4.0.");
+  }
   return parseResponse(response);
 }
 

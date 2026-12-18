@@ -1,3 +1,4 @@
+import { ColorReading, HueReading, FruitMetrics } from "../components/FruitMetrics";
 import DetectionImage from "../components/DetectionImage";
 import { useState } from "react";
 
@@ -159,8 +160,11 @@ const handleDelete = async (id) => {
             <thead>
               <tr>
                 <th>ID Deteksi</th>
-                <th>Kategori</th>
-                <th>Confidence</th>
+                <th>Kategori akhir</th>
+                <th>RGB</th>
+                <th>Hue</th>
+                <th>Prediksi YOLO</th>
+                <th>Confidence YOLO</th>
                 <th>Waktu Deteksi</th>
                 <th>Aksi</th>
               </tr>
@@ -179,6 +183,9 @@ const handleDelete = async (id) => {
                     </span>
                   </td>
 
+                  <td><ColorReading item={item} /></td>
+                  <td><HueReading item={item} /></td>
+                  <td>{item.yolo_category ?? "—"}</td>
                   <td>{item.confidence}%</td>
                   <td>{item.waktu}</td>
 
@@ -274,10 +281,6 @@ const handleDelete = async (id) => {
               </span>
             </div>
 
-            <div>
-              <p>Confidence</p>
-              <strong>{selected.confidence}%</strong>
-            </div>
 
             <div>
               <p>Waktu Deteksi</p>
@@ -285,6 +288,8 @@ const handleDelete = async (id) => {
             </div>
           </div>
 
+
+          <FruitMetrics item={selected} />
 
         <div className="history-image-section">
         <h3>Foto Hasil Deteksi</h3>

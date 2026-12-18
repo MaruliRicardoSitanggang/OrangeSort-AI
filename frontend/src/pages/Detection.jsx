@@ -14,7 +14,9 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
-import { detectOrange } from "../services/aiService";
+import { FruitMetrics } from "../components/FruitMetrics";
+import { checkReadback } from "../utils/detectionUtils";
+import { API_BASE_URL, detectOrange } from "../services/aiService";
 
 const categoryColors = {
   Mentah: "#16a34a",
@@ -56,7 +58,7 @@ const resultItems = [
   },
 ];
 
-export default function Detection({ onSaved }) {
+export default function Detection({ onSaved, records, loadingData, dataError }) {
   const [image, setImage] = useState(null);
   const [preview, setPreview] = useState("");
   const [message, setMessage] = useState("");
@@ -133,7 +135,7 @@ export default function Detection({ onSaved }) {
 
       setMessage(
         data.saved
-          ? "Deteksi berhasil! Hasil tersimpan ke riwayat."
+          ? "Deteksi selesai."
           : data.message || "Tidak ada jeruk terdeteksi."
       );
 
@@ -150,6 +152,11 @@ export default function Detection({ onSaved }) {
     }
   };
 
+  const verification = !result?.saved ? null
+    : loadingData ? "Memeriksa riwayat di Supabase…"
+    : dataError ? "Riwayat tidak dapat dibaca. Penyimpanan belum terverifikasi."
+    : checkReadback(result, records);
+
   return (
     <div className="detection-page">
       <div className="page-heading">
@@ -161,13 +168,19 @@ export default function Detection({ onSaved }) {
 
         <p>
           Unggah foto buah jeruk untuk mengetahui
-          kondisi dan kualitasnya menggunakan YOLOv8n.
+          kategori akhir berdasarkan YOLOv8n dan warna kulit.
         </p>
       </div>
 
       <div className="detection-grid">
         <section className="content-card">
           <h3>Input Gambar</h3>
+          {import.meta.env.DEV && (
+            <p className="fruit-note">
+              API aktif · <a href={API_BASE_URL + "/health"} target="_blank"
+                rel="noreferrer">{API_BASE_URL}</a>
+            </p>
+          )}
 
           <p className="card-description">
             Gunakan foto dengan pencahayaan yang jelas.
@@ -203,7 +216,7 @@ export default function Detection({ onSaved }) {
                     className="ai-preview-image"
                   />
 
-                  {result.detections.map((item) => {
+                  {result.detections.map((item, index) => {
                     const box = item.bounding_box;
                     const color =
                       categoryColors[item.kategori];
@@ -230,8 +243,7 @@ export default function Detection({ onSaved }) {
                             backgroundColor: color,
                           }}
                         >
-                          {item.kategori}{" "}
-                          {item.confidence}%
+                          #{index + 1} · {item.kategori}
                         </span>
                       </div>
                     );
@@ -347,6 +359,10 @@ export default function Detection({ onSaved }) {
             </div>
           )}
 
+          {verification && (
+            <p className="fruit-note" role="status">{verification}</p>
+          )}
+
           {error && (
             <div
               className="info-message ai-error"
@@ -408,6 +424,12 @@ export default function Detection({ onSaved }) {
           ) : result ? (
             <div className="ai-detail-result">
               <h4>Detail Hasil Deteksi</h4>
+              {result.detections.length > 0 && (
+                <p className="card-description">
+                  Confidence mengacu pada prediksi awal YOLO. Analisis warna
+                  dapat mengubah kategori akhir.
+                </p>
+              )}
 
               {result.detections.length === 0 && (
                 <p>Tidak ada jeruk terdeteksi.</p>
@@ -431,21 +453,7 @@ export default function Detection({ onSaved }) {
                     </strong>
                   </div>
 
-                  <div className="ai-confidence-heading">
-                    <span>Confidence</span>
-                    <strong>{item.confidence}%</strong>
-                  </div>
-
-                  <div className="ai-confidence-track">
-                    <div
-                      className="ai-confidence-fill"
-                      style={{
-                        width: `${item.confidence}%`,
-                        backgroundColor:
-                          categoryColors[item.kategori],
-                      }}
-                    />
-                  </div>
+                  <FruitMetrics item={item} />
                 </div>
               ))}
 

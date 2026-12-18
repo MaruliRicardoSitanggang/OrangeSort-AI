@@ -1,8 +1,10 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from postgrest.exceptions import APIError
 import asyncio
+import hashlib
+import re
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from ultralytics import YOLO
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -80,31 +82,96 @@ model_lock = Lock()
 # ATURAN WARNA
 # =====================================
 
-def cek_kematangan(image, box, kategori):
-    if kategori == "Busuk":
-        return kategori
-
+def analisis_warna(image, box, prediksi):
+    """RGB rata-rata area tengah, Hue hanya untuk piksel berwarna yang cukup terang."""
     x1, y1, x2, y2 = box
     dx, dy = (x2 - x1) * 0.2, (y2 - y1) * 0.2
     kulit = image.crop((
-        int(x1 + dx), int(y1 + dy), int(x2 - dx) + 1, int(y2 - dy) + 1
+        max(0, int(x1 + dx)), max(0, int(y1 + dy)),
+        min(image.width, int(x2 - dx) + 1), min(image.height, int(y2 - dy) + 1)
     ))
+    # Batasi penggunaan memori untuk foto beresolusi tinggi.
+    kulit.thumbnail((640, 640), Image.Resampling.BOX)
+    rgb = np.asarray(kulit).mean(axis=(0, 1))
+    h, s, v = np.moveaxis(np.asarray(kulit.convert("HSV")), -1, 0)
+    h = h.astype(np.float32) * (360.0 / 255)
+    valid = (s > 60) & (v > 50) & (h < 180)
+    hue = None
+    kategori = prediksi
+    if valid.mean() >= 0.2:
+        hue = round(float(h[valid].mean()), 2)
+        # Pertahankan kelas Busuk dan aturan Hue dari versi sebelumnya.
+        if prediksi != "Busuk":
+            if hue < HUE_MATANG:
+                kategori = "Matang"
+            elif hue > HUE_MENTAH:
+                kategori = "Mentah"
+            else:
+                kategori = "Setengah Matang"
 
-    hue, sat, val = np.moveaxis(np.asarray(kulit.convert("HSV")), -1, 0)
-    hue = hue * 360.0 / 255
-    warna = (sat > 60) & (val > 50) & (hue < 180)
+    return {
+        "red": round(float(rgb[0])),
+        "green": round(float(rgb[1])),
+        "blue": round(float(rgb[2])),
+        "hue": hue,
+        "yolo_category": prediksi,
+        "kategori": kategori,
+    }
 
-    # Terlalu gelap atau pucat: pakai hasil model.
-    if warna.mean() < 0.2:
-        return kategori
 
-    rata = hue[warna].mean()
+def skala_foto(referensi_cm, referensi_px, lebar_foto):
+    """Referensi mendatar pada foto asli setelah orientasi EXIF dikoreksi."""
+    if referensi_cm is None and referensi_px is None:
+        return None
+    if (referensi_cm is None or referensi_px is None
+            or not 0 < referensi_cm <= 1000 or not 1 <= referensi_px <= lebar_foto):
+        raise HTTPException(422, "Isi panjang referensi dalam cm dan lebar piksel pada foto asli.")
+    return referensi_cm / referensi_px
 
-    if rata < HUE_MATANG:
-        return "Matang"
-    if rata > HUE_MENTAH:
-        return "Mentah"
-    return "Setengah Matang"
+
+def estimasi_ukuran(box, skala, lebar_foto):
+    """Perkiraan lebar jeruk jika acuan dan buah berada pada bidang yang sama."""
+    x1, _, x2, _ = box
+    if skala is None or x1 <= 0 or x2 >= lebar_foto:
+        return None, None
+    diameter = round((x2 - x1) * skala, 2)
+    if diameter <= 0:
+        return None, None
+    # Ambang sementara dalam cm. Verifikasi dengan pengukuran buah asli.
+    ukuran = "Kecil" if diameter < 6 else "Sedang" if diameter <= 8 else "Besar"
+    return diameter, ukuran
+
+
+def analisis_jeruk(image, skala=None):
+    with model_lock:
+        result = model.predict(
+            source=image, conf=0.5, imgsz=640, device="cpu", verbose=False
+        )[0]
+
+    detections = []
+    if result.boxes is None:
+        return detections
+    for box in result.boxes:
+        coords = box.xyxy[0].tolist()
+        x1, y1, x2, y2 = coords
+        if not (0 <= x1 < x2 <= image.width and 0 <= y1 < y2 <= image.height):
+            continue
+        prediksi = result.names[int(box.cls.item())]
+        diameter, ukuran = estimasi_ukuran(coords, skala, image.width)
+        detections.append({
+            "id": str(uuid4()),
+            **analisis_warna(image, coords, prediksi),
+            # Confidence milik yolo_category, bukan hasil aturan HSV.
+            "confidence": round(float(box.conf.item()) * 100, 2),
+            "diameter_cm": diameter,
+            "ukuran": ukuran,
+            "bounding_box": dict(zip(
+                ("x1", "y1", "x2", "y2"),
+                [round(v, 6) for v in box.xyxyn[0].tolist()]
+            )),
+        })
+    return detections
+
 
 # Satu proses deteksi aktif untuk setiap proses backend.
 rate_lock = Lock()
@@ -119,7 +186,7 @@ class UploadLimitMiddleware:
 
     async def __call__(self, scope, receive, send):
         if (scope["type"] != "http" or scope["method"] != "POST"
-                or scope["path"].rstrip("/") != "/detect"):
+                or scope["path"].rstrip("/") not in ("/detect", "/evaluate")):
             await self.app(scope, receive, send)
             return
 
@@ -195,7 +262,7 @@ class UploadLimitMiddleware:
 app = FastAPI(
     title="OrangeSort AI API",
     description="API deteksi dan penyortiran buah jeruk",
-    version="2.2.0"
+    version="2.4.0"
 )
 
 app.add_middleware(UploadLimitMiddleware)
@@ -327,6 +394,7 @@ def health():
     return {
         "status": "healthy",
         "model_loaded": True,
+        "version": app.version,
         "device": "cpu",
         "categories": CATEGORIES,
         "storage_bucket": SUPABASE_BUCKET
@@ -344,13 +412,7 @@ def auth_me(user_id: str = Depends(get_current_user)):
 # ENDPOINT DETEKSI
 # =====================================
 
-@app.post("/detect")
-def detect(
-    file: UploadFile = File(...),
-    user_id: str = Depends(limit_detection)
-):
-    start_time = time.perf_counter()
-
+def baca_foto(file):
     contents = file.file.read(MAX_FILE_SIZE + 1)
 
     if not contents:
@@ -404,61 +466,83 @@ def detect(
             detail="File gambar tidak valid"
         )
 
-    # Jalankan model YOLO
-    try:
-        with model_lock:
-            result = model.predict(
-                source=image,
-                conf=0.5,
-                imgsz=640,
-                device="cpu",
-                verbose=False
-            )[0]
+    return contents, image, extension, content_type
 
+
+def prediksi_foto(image, skala=None):
+    try:
+        return analisis_jeruk(image, skala)
     except Exception:
         logging.exception("Inferensi model gagal")
+        raise HTTPException(status_code=500, detail="Proses deteksi gagal")
 
-        raise HTTPException(
-            status_code=500,
-            detail="Proses deteksi gagal"
-        )
 
-    detections = []
+@app.post("/evaluate")
+def evaluate(
+    file: UploadFile = File(...),
+    actual: str = Form(...),
+    sample_code: str = Form(...),
+    user_id: str = Depends(limit_detection)
+):
+    """Satu jeruk per foto. Hasil uji tidak menambah riwayat deteksi harian."""
+    code = sample_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,23}", code):
+        raise HTTPException(422, "Kode sampel tidak valid.")
+    if actual not in ("Mentah", "Setengah Matang", "Matang"):
+        raise HTTPException(422, "Pilih satu dari tiga kategori aktual.")
+
+    contents, image, _, _ = baca_foto(file)
+    results = prediksi_foto(image)
+    # Label aktual tidak memengaruhi prediksi. Tanpa satu kotak yang unik
+    # tidak ada prediksi yang bisa dipasangkan dengan buah yang diuji.
+    if len(results) == 1:
+        item = results[0]
+        predicted = item["kategori"]
+    else:
+        item = {}
+        predicted = "Deteksi ganda" if results else "Tidak terdeteksi"
+
+    row = {
+        "user_id": user_id,
+        "sample_code": code,
+        "photo_hash": hashlib.sha256(contents).hexdigest(),
+        "actual": actual,
+        "predicted": predicted,
+        **{key: item.get(key) for key in
+           ("yolo_category", "confidence", "red", "green", "blue", "hue")},
+    }
+    try:
+        response = supabase_admin.table("orange_evaluations").insert(row).execute()
+        saved = response.data[0]
+    except Exception as exc:
+        err_code = str(getattr(exc, "code", ""))
+        if err_code == "23505":
+            raise HTTPException(409, "Kode sampel atau file foto ini sudah pernah diuji. Periksa daftar sampel.")
+        if err_code in ("42P01", "PGRST205", "PGRST204"):
+            raise HTTPException(503, "Periksa pemasangan pengujian.sql di Supabase.")
+        logging.error("Simpan pengujian gagal (%s)", type(exc).__name__)
+        raise HTTPException(502, "Belum bisa memastikan penyimpanan. Muat ulang daftar sebelum mencoba lagi.")
+    return {k: v for k, v in saved.items() if k not in ("user_id", "photo_hash")}
+
+
+@app.post("/detect")
+def detect(
+    file: UploadFile = File(...),
+    referensi_cm: float | None = Form(None, description="Panjang acuan dalam cm pada bidang jeruk"),
+    referensi_px: float | None = Form(None, description="Lebar acuan dalam piksel pada foto asli"),
+    user_id: str = Depends(limit_detection)
+):
+    start_time = time.perf_counter()
+
+    contents, image, extension, content_type = baca_foto(file)
+    skala = skala_foto(referensi_cm, referensi_px, image.width)
+    detections = prediksi_foto(image, skala)
 
     counts = dict.fromkeys(CATEGORIES, 0)
+    for item in detections:
+        counts[item["kategori"]] += 1
 
     batch_id = str(uuid4())
-
-    # Ambil hasil deteksi
-    if result.boxes is not None:
-        for box in result.boxes:
-            class_id = int(box.cls.item())
-            category = cek_kematangan(
-                image,
-                box.xyxy[0].tolist(),
-                result.names[class_id]
-            )
-
-            confidence = round(
-                float(box.conf.item()) * 100, 2
-            )
-
-            x1, y1, x2, y2 = box.xyxyn[0].tolist()
-
-            counts[category] += 1
-
-            detections.append({
-                "id": str(uuid4()),
-                "kategori": category,
-                "confidence": confidence,
-                "bounding_box": {
-                    "x1": round(x1, 6),
-                    "y1": round(y1, 6),
-                    "x2": round(x2, 6),
-                    "y2": round(y2, 6)
-                }
-            })
-
     image_path = None
 
     # Simpan hanya jika jeruk terdeteksi
@@ -491,18 +575,10 @@ def detect(
             )
 
         # Siapkan satu record untuk setiap jeruk
-        records = []
-
-        for detection in detections:
-            records.append({
-                "id": detection["id"],
-                "user_id": user_id,
-                "batch_id": batch_id,
-                "kategori": detection["kategori"],
-                "confidence": detection["confidence"],
-                "image_path": image_path,
-                "bounding_box": detection["bounding_box"]
-            })
+        records = [
+            {**d, "user_id": user_id, "batch_id": batch_id, "image_path": image_path}
+            for d in detections
+        ]
 
         # Simpan riwayat ke database
         try:
@@ -522,7 +598,7 @@ def detect(
             # hapus foto yang mungkin sudah dirujuk oleh record yang tersimpan.
             code = str(getattr(exc, "code", ""))
             definite_rejection = isinstance(exc, APIError) and (
-                code.startswith(("22", "23")) or code == "42501"
+                code.startswith(("22", "23")) or code in {"42501", "PGRST204", "PGRST205"}
             )
             if definite_rejection:
                 try:
@@ -561,3 +637,30 @@ def detect(
         "image_height": image.height,
         "processing_time_ms": processing_time
     }
+
+
+if __name__ == "__main__":
+    # Mode uji lokal memakai model asli tanpa memanggil Storage atau menyimpan riwayat.
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Uji satu foto tanpa menyimpan ke Supabase.")
+    parser.add_argument("--uji", type=Path, required=True, help="Lokasi foto jeruk")
+    parser.add_argument("--referensi-cm", type=float)
+    parser.add_argument("--referensi-px", type=float)
+    args = parser.parse_args()
+    if not args.uji.is_file():
+        parser.error("Foto tidak ditemukan. Periksa lokasi dan ekstensi file.")
+    try:
+        with Image.open(args.uji) as foto:
+            if foto.width * foto.height > MAX_PIXELS:
+                parser.error("Resolusi foto melebihi 20 megapiksel.")
+            gambar = ImageOps.exif_transpose(foto).convert("RGB")
+        skala = skala_foto(args.referensi_cm, args.referensi_px, gambar.width)
+    except HTTPException as exc:
+        parser.error(exc.detail)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        parser.error("Foto tidak dapat dibaca.")
+    hasil = analisis_jeruk(gambar, skala)
+    print(json.dumps({"total_jeruk": len(hasil), "detections": hasil}, indent=2))
+

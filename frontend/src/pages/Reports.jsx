@@ -16,7 +16,8 @@ import {
 } from "recharts";
 
 import { summarizeDetections } from "../data/detectionStats";
-import { exportDetections } from "../utils/detectionUtils";
+import { ColorReading, HueReading } from "../components/FruitMetrics";
+import { exportDetections, hasRGB } from "../utils/detectionUtils";
 
 export default function Reports({ records }) {
   const { total, qualityData, weeklyData } =
@@ -33,6 +34,7 @@ export default function Reports({ records }) {
     (item) => item.name === "Busuk"
   ).value;
 
+  const colorRows = records.filter(hasRGB);
   const averageConfidence = total
     ? (
         records.reduce(
@@ -80,11 +82,11 @@ export default function Reports({ records }) {
         </div>
 
         <div className="stat-card">
-          <p>Rata-rata Confidence</p>
+          <p>Rata-rata confidence YOLO</p>
           <h2 style={{ color: "#15803d" }}>
             {averageConfidence}%
           </h2>
-          <small>Bukan akurasi model</small>
+          <small>Skor prediksi awal</small>
         </div>
       </section>
 
@@ -213,6 +215,34 @@ export default function Reports({ records }) {
         </div>
       </section>
 
+      <section className="content-card fruit-report">
+        <h3>Pengukuran warna</h3>
+        <p className="card-description">
+          {colorRows.length} dari {total} jeruk memiliki data RGB.
+          {colorRows.length > 0 && " Tabel menampilkan hingga lima pengukuran terbaru."}
+        </p>
+        {colorRows.length > 0 && (
+          <div className="table-wrapper">
+            <table className="data-table">
+              <thead><tr>
+                <th>Waktu</th><th>RGB</th><th>Hue</th><th>Prediksi YOLO</th><th>Kategori akhir</th>
+              </tr></thead>
+              <tbody>
+                {colorRows.slice(0, 5).map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.waktu}</td>
+                    <td><ColorReading item={item} /></td>
+                    <td><HueReading item={item} /></td>
+                    <td>{item.yolo_category ?? "—"}</td>
+                    <td>{item.kategori}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <section className="content-card report-download">
         <div className="report-download-info">
           <ChartNoAxesCombined size={36} />
@@ -221,8 +251,7 @@ export default function Reports({ records }) {
             <h3>Unduh Laporan Deteksi</h3>
 
             <p>
-              Simpan data penyortiran dalam format CSV
-              untuk analisis dan dokumentasi.
+              Unduh semua hasil termasuk RGB, Hue dan prediksi YOLO. Kolom tanpa pengukuran dibiarkan kosong.
             </p>
           </div>
         </div>

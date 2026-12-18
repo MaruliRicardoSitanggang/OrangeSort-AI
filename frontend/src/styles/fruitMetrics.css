@@ -1,0 +1,46 @@
+.fruit-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  margin: 12px 0 0;
+  padding: 14px;
+  gap: 16px 12px;
+  background: #f5f8f6;
+  border-radius: 10px;
+}
+.fruit-metrics dt, .fruit-muted {
+  font-size: 12px;
+  color: #54665c;
+  font-weight: 400;
+}
+.fruit-metrics dd {
+  margin: 5px 0 0;
+  color: #183b2a;
+  font-weight: 600;
+  font-size: 14px;
+}
+.fruit-reading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fruit-reading i {
+  height: 16px;
+  width: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+.fruit-note {
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.fruit-report {
+  margin-top: 24px;
+}
+.fruit-report .card-description {
+  margin-bottom: 10px;
+}

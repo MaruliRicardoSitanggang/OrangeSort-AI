@@ -1,6 +1,7 @@
 import {
   Citrus,
   LayoutDashboard,
+  ClipboardCheck,
   ScanLine,
   History,
   ChartNoAxesCombined,
@@ -13,6 +14,7 @@ const menus = [
   { name: "Dashboard", path: "/", icon: LayoutDashboard },
   { name: "Deteksi AI", path: "/detection", icon: ScanLine },
   { name: "Riwayat Deteksi", path: "/history", icon: History },
+  { name: "Pengujian Sistem", path: "/pengujian", icon: ClipboardCheck },
   { name: "Statistik & Laporan", path: "/reports", icon: ChartNoAxesCombined },
 ];
 
@@ -33,6 +35,8 @@ export default function Sidebar() {
         {menus.map(({ name, path, icon: Icon }) => (
           <NavLink
             key={path}
+            aria-label={name}
+            title={name}
             to={path}
             end={path === "/"}
             className={({ isActive }) =>
