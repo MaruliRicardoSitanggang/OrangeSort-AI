@@ -64,7 +64,7 @@ export async function evaluateOrange(file, actual, code) {
 }
 
 // Mengirim gambar ke FastAPI
-export async function detectOrange(file) {
+export async function detectOrange(file, calibration = null) {
   if (!file) {
     throw new Error("Silakan pilih gambar.");
   }
@@ -77,6 +77,10 @@ export async function detectOrange(file) {
 
   const formData = new FormData();
   formData.append("file", file);
+  if (calibration) {
+    formData.append("referensi_cm", String(calibration.cm));
+    formData.append("referensi_px", String(calibration.px));
+  }
 
   const response = await fetch(
     `${API_BASE_URL}/detect`,

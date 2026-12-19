@@ -21,15 +21,15 @@ export function HueReading({ item }) {
   return <>{format.format(item.hue)}°</>;
 }
 
-export function FruitMetrics({ item }) {
+export function FruitMetrics({ item, calibrated = false }) {
   return (
     <dl className="fruit-metrics">
       <div><dt>Warna kulit (RGB)</dt><dd><ColorReading item={item} /></dd></div>
       <div><dt>Hue</dt><dd><HueReading item={item} /></dd></div>
       <div><dt>Prediksi awal YOLO</dt><dd>{item.yolo_category ?? "Belum tercatat"}</dd></div>
       <div><dt>Confidence YOLO</dt><dd>{format.format(item.confidence)}%</dd></div>
-      <div><dt>Diameter</dt><dd>{item.diameter_cm == null
-        ? "Belum dikalibrasi" : `${format.format(item.diameter_cm)} cm`}</dd></div>
+      <div><dt>{calibrated ? "Estimasi diameter" : "Diameter"}</dt><dd>{item.diameter_cm == null
+        ? (calibrated ? "Tidak terukur" : "Belum dikalibrasi") : `${format.format(item.diameter_cm)} cm`}</dd></div>
       <div><dt>Ukuran</dt><dd>{item.ukuran ?? "—"}</dd></div>
     </dl>
   );

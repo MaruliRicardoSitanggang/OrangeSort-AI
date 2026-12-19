@@ -1,3 +1,4 @@
+import Calibration from "../components/Calibration";
 import CameraCapture from "../components/CameraCapture";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -60,6 +61,7 @@ const resultItems = [
 
 export default function Detection({ onSaved, records, loadingData, dataError }) {
   const [image, setImage] = useState(null);
+  const [calibration, setCalibration] = useState(null);
   const [preview, setPreview] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -80,6 +82,7 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
 
     setImage(null);
     setPreview("");
+    setCalibration(null);
     setResult(null);
     setMessage("");
     setError("");
@@ -110,6 +113,7 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
 
     setImage(null);
     setPreview("");
+    setCalibration(null);
     setMessage("");
     setError("");
     setResult(null);
@@ -125,7 +129,7 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
     setError("");
 
     try {
-      const data = await detectOrange(image);
+      const data = await detectOrange(image, calibration);
 
       if (!data.success) {
         throw new Error("Deteksi gagal.");
@@ -183,7 +187,7 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
           )}
 
           <p className="card-description">
-            Gunakan foto dengan pencahayaan yang jelas.
+            Untuk mengukur diameter, sertakan penggaris di samping jeruk.
           </p>
 
           <div
@@ -281,6 +285,11 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
                 <Trash2 size={18} />
               </button>
             </div>
+          )}
+
+          {preview && (
+            <Calibration key={preview} preview={preview} value={calibration}
+              onChange={setCalibration} locked={loading || cameraOpen} readOnly={!!result} />
           )}
 
           <div className="upload-actions">
@@ -453,7 +462,10 @@ export default function Detection({ onSaved, records, loadingData, dataError }) 
                     </strong>
                   </div>
 
-                  <FruitMetrics item={item} />
+                  <FruitMetrics item={item} calibrated={!!calibration} />
+                  {calibration && item.diameter_cm == null && (
+                    <p className="fruit-note">Pastikan kedua sisi jeruk terlihat utuh dan coba lagi.</p>
+                  )}
                 </div>
               ))}
 
