@@ -51,6 +51,11 @@ CATEGORIES = ["Mentah", "Setengah Matang", "Matang", "Busuk"]
 HUE_MATANG = 40
 HUE_MENTAH = 60
 
+# Ambang heuristik untuk meninjau prediksi Busuk saja. Gunakan persen seperti API.
+BUSUK_CONF_KUAT_PCT = 90.0
+MIN_PROPORSI_KULIT = 0.97
+MAX_PROPORSI_GELAP = 0.01
+
 if not all([
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY,
@@ -82,7 +87,35 @@ model_lock = Lock()
 # ATURAN WARNA
 # =====================================
 
-def analisis_warna(image, box, prediksi):
+def kulit_tampak_seragam(image, box):
+    """Periksa area yang lebih luas dari potongan tengah untuk mencari bercak."""
+    x1, y1, x2, y2 = box
+    if min(x2 - x1, y2 - y1) < 32:
+        return False
+
+    # Elips dalam kotak YOLO membatasi pengaruh latar dan penggaris di sudut.
+    # Resize langsung dari box agar tidak menyalin seluruh foto resolusi tinggi.
+    ukuran = (min(320, round(x2 - x1)), min(320, round(y2 - y1)))
+    buah = image.resize(ukuran, Image.Resampling.BOX, box=tuple(box))
+    y, x = np.ogrid[:buah.height, :buah.width]
+    area = (
+        ((x + 0.5) / buah.width - 0.5) ** 2
+        + ((y + 0.5) / buah.height - 0.5) ** 2 <= 0.44 ** 2
+    )
+    h, s, v = np.asarray(buah.convert("HSV"))[area].T
+    h = h.astype(np.float32) * (360.0 / 255)
+    terang = np.median(v)
+    if terang < 100 or np.median(s) < 120:
+        return False
+
+    # Ukur kegelapan relatif terhadap kulit buah itu sendiri. Piksel gelap
+    # dan pucat tetap masuk penyebut, sekalipun dikecualikan dari rata-rata Hue.
+    gelap = v < 0.5 * terang
+    kulit = (h >= 15) & (h <= 145) & (s >= 75) & ~gelap
+    return gelap.mean() <= MAX_PROPORSI_GELAP and kulit.mean() >= MIN_PROPORSI_KULIT
+
+
+def analisis_warna(image, box, prediksi, confidence_pct=None):
     """RGB rata-rata area tengah, Hue hanya untuk piksel berwarna yang cukup terang."""
     x1, y1, x2, y2 = box
     dx, dy = (x2 - x1) * 0.2, (y2 - y1) * 0.2
@@ -100,8 +133,13 @@ def analisis_warna(image, box, prediksi):
     kategori = prediksi
     if valid.mean() >= 0.2:
         hue = round(float(h[valid].mean()), 2)
-        # Pertahankan kelas Busuk dan aturan Hue dari versi sebelumnya.
-        if prediksi != "Busuk":
+        # Hue hanya menentukan kematangan. Pertahankan Busuk bila keyakinan
+        # model tinggi atau foto tidak cukup mendukung koreksi.
+        if prediksi != "Busuk" or (
+            confidence_pct is not None
+            and confidence_pct < BUSUK_CONF_KUAT_PCT
+            and kulit_tampak_seragam(image, box)
+        ):
             if hue < HUE_MATANG:
                 kategori = "Matang"
             elif hue > HUE_MENTAH:
@@ -157,12 +195,13 @@ def analisis_jeruk(image, skala=None):
         if not (0 <= x1 < x2 <= image.width and 0 <= y1 < y2 <= image.height):
             continue
         prediksi = result.names[int(box.cls.item())]
+        confidence_pct = round(float(box.conf.item()) * 100, 2)
         diameter, ukuran = estimasi_ukuran(coords, skala, image.width)
         detections.append({
             "id": str(uuid4()),
-            **analisis_warna(image, coords, prediksi),
+            **analisis_warna(image, coords, prediksi, confidence_pct),
             # Confidence milik yolo_category, bukan hasil aturan HSV.
-            "confidence": round(float(box.conf.item()) * 100, 2),
+            "confidence": confidence_pct,
             "diameter_cm": diameter,
             "ukuran": ukuran,
             "bounding_box": dict(zip(
@@ -262,7 +301,7 @@ class UploadLimitMiddleware:
 app = FastAPI(
     title="OrangeSort AI API",
     description="API deteksi dan penyortiran buah jeruk",
-    version="2.4.0"
+    version="2.4.1"
 )
 
 app.add_middleware(UploadLimitMiddleware)
