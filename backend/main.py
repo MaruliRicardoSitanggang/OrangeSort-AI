@@ -47,9 +47,9 @@ RATE_WINDOW = 60
 MODEL_CLASSES = ["Mentah", "Matang", "Busuk"]
 CATEGORIES = ["Mentah", "Setengah Matang", "Matang", "Busuk"]
 
-# Batas rata-rata hue kulit (derajat): oranye < 45, hijau > 75.
-HUE_MATANG = 45
-HUE_MENTAH = 75
+# Hue rata-rata kulit (derajat): Matang < 40, Setengah Matang 40–60, Mentah > 60.
+HUE_MATANG = 40
+HUE_MENTAH = 60
 
 if not all([
     SUPABASE_URL,
