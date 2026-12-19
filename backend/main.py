@@ -47,8 +47,11 @@ RATE_WINDOW = 60
 MODEL_CLASSES = ["Mentah", "Matang", "Busuk"]
 CATEGORIES = ["Mentah", "Setengah Matang", "Matang", "Busuk"]
 
-# Hue rata-rata kulit (derajat): Matang < 40, Setengah Matang 40–60, Mentah > 60.
-HUE_MATANG = 40
+# Ambang awal dari penilaian visual. Pada rentang 35–38,5 derajat,
+# jingga yang lebih pekat masih bisa masuk Matang. Saturasi PIL berskala 0–255.
+HUE_MATANG = 35.0
+HUE_MATANG_PEKAT = 38.5
+SATURASI_PEKAT = 0.75 * 255
 HUE_MENTAH = 60
 
 # Ambang heuristik untuk meninjau prediksi Busuk saja. Gunakan persen seperti API.
@@ -115,6 +118,17 @@ def kulit_tampak_seragam(image, box):
     return gelap.mean() <= MAX_PROPORSI_GELAP and kulit.mean() >= MIN_PROPORSI_KULIT
 
 
+def kategori_kematangan(hue, saturasi_valid):
+    """Gunakan median saturasi kulit hanya di perbatasan jingga dan kuning."""
+    if hue > HUE_MENTAH:
+        return "Mentah"
+    if hue < HUE_MATANG:
+        return "Matang"
+    if hue < HUE_MATANG_PEKAT and np.median(saturasi_valid) >= SATURASI_PEKAT:
+        return "Matang"
+    return "Setengah Matang"
+
+
 def analisis_warna(image, box, prediksi, confidence_pct=None):
     """RGB rata-rata area tengah, Hue hanya untuk piksel berwarna yang cukup terang."""
     x1, y1, x2, y2 = box
@@ -140,12 +154,7 @@ def analisis_warna(image, box, prediksi, confidence_pct=None):
             and confidence_pct < BUSUK_CONF_KUAT_PCT
             and kulit_tampak_seragam(image, box)
         ):
-            if hue < HUE_MATANG:
-                kategori = "Matang"
-            elif hue > HUE_MENTAH:
-                kategori = "Mentah"
-            else:
-                kategori = "Setengah Matang"
+            kategori = kategori_kematangan(hue, s[valid])
 
     return {
         "red": round(float(rgb[0])),
@@ -301,7 +310,7 @@ class UploadLimitMiddleware:
 app = FastAPI(
     title="OrangeSort AI API",
     description="API deteksi dan penyortiran buah jeruk",
-    version="2.4.1"
+    version="2.4.2"
 )
 
 app.add_middleware(UploadLimitMiddleware)

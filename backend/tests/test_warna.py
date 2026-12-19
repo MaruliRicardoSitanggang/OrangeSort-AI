@@ -32,6 +32,41 @@ class UjiWarna(unittest.TestCase):
     def prediksi(self, foto, conf=65.0, label="Busuk"):
         return self.backend.analisis_warna(foto, (0, 0, *foto.size), label, conf)
 
+    def test_batas_hue_dan_saturasi(self):
+        for hue, saturasi, kategori in [
+            (34.99, 100, "Matang"),
+            (35.00, 191, "Setengah Matang"),
+            (35.00, 192, "Matang"),
+            (38.49, 255, "Matang"),
+            (38.50, 255, "Setengah Matang"),
+            (39.24, 166, "Setengah Matang"),
+            (52.22, 142, "Setengah Matang"),
+            (60.00, 255, "Setengah Matang"),
+            (60.01, 255, "Mentah"),
+        ]:
+            with self.subTest(hue=hue, saturasi=saturasi):
+                self.assertEqual(
+                    self.backend.kategori_kematangan(hue, np.array([saturasi])),
+                    kategori,
+                )
+
+    def test_hue_sama_saturasi_berbeda(self):
+        # Kedua warna menghasilkan Hue 35,29° di Pillow.
+        pucat = Image.new("RGB", (100, 100), (200, 147, 70))
+        pekat = Image.new("RGB", (100, 100), (250, 156, 12))
+        a = self.prediksi(pucat, 95, "Matang")
+        b = self.prediksi(pekat, 95, "Matang")
+        self.assertEqual(a["hue"], b["hue"])
+        self.assertEqual(a["kategori"], "Setengah Matang")
+        self.assertEqual(b["kategori"], "Matang")
+        self.assertEqual(self.prediksi(pucat, 95)["kategori"], "Busuk")
+        self.assertEqual(self.prediksi(pucat, 65)["kategori"], "Setengah Matang")
+
+    def test_piksel_abu_abu_tidak_mengencerkan_saturasi_kulit(self):
+        foto = Image.new("RGB", (100, 100), (250, 156, 12))
+        ImageDraw.Draw(foto).rectangle((0, 0, 55, 99), fill="gray")
+        self.assertEqual(self.prediksi(foto, 95, "Mentah")["kategori"], "Matang")
+
     def test_koreksi_mengikuti_hue_dan_menjaga_prediksi_asli(self):
         for warna, kategori in [("orange", "Matang"), ("yellow", "Setengah Matang"),
                                 ("lime", "Mentah")]:
